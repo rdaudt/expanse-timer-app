@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Expanse Timer</title>
+  <!-- Load React and ReactDOM from a CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <!-- Use Babel to allow JSX in the browser -->
+  <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+  <style>
+    /* Basic styling for a dark, Expanse-inspired interface */
+    body {
+      margin: 0;
+      background: #000;
+      color: #9ecaed;
+      font-family: Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    h1 {
+      margin-bottom: 20px;
+      font-size: 2rem;
+      letter-spacing: 0.1em;
+    }
+    .input-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 10px;
+      width: 100%;
+      max-width: 600px;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      font-size: 0.85rem;
+    }
+    input[type="number"] {
+      padding: 4px;
+      background: #111;
+      border: 1px solid #333;
+      color: #fff;
+      border-radius: 4px;
+    }
+    /* Button styles */
+    button {
+      margin: 0 5px;
+      padding: 6px 12px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    button.start { background: #2563eb; color: #fff; }
+    button.pause { background: #d97706; color: #fff; }
+    button.resume { background: #16a34a; color: #fff; }
+    button.stop { background: #dc2626; color: #fff; }
+    /* Timer display styles */
+    .timer-display {
+      position: relative;
+      width: 200px;
+      height: 200px;
+      margin: 20px auto;
+    }
+    .timer-display svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 200px;
+      height: 200px;
+    }
+    .timer-display .time {
+      position: absolute;
+      width: 100%;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      font-size: 2rem;
+      color: #3b82f6;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <h1>The Expanse Timer</h1>
+  <div id="app"></div>
+  <script type="text/babel">
+    // A React component implementing a configurable timer with repetition and gaps
+    function App() {
+      // State variables for timer configuration
+      const [runHours, setRunHours] = React.useState(0);
+      const [runMinutes, setRunMinutes] = React.useState(0);
+      const [runSeconds, setRunSeconds] = React.useState(0);
+      const [gapHours, setGapHours] = React.useState(0);
+      const [gapMinutes, setGapMinutes] = React.useState(0);
+      const [gapSeconds, setGapSeconds] = React.useState(0);
+      const [repetitions, setRepetitions] = React.useState(1);
+
+      // State to track timer progress and status
+      const [running, setRunning] = React.useState(false);
+      const [paused, setPaused] = React.useState(false);
+      const [currentTime, setCurrentTime] = React.useState(0); // seconds left in the current run
+      const [completedRuns, setCompletedRuns] = React.useState(0);
+
+      // Refs for timing and gap handling
+      const timerRef = React.useRef(null);
+      const lastTimestampRef = React.useRef(0);
+      const gapLeftRef = React.useRef(0);
+
+      // Helper: speak a phrase using the Web Speech API
+      const speak = (text) => {
+        if ('speechSynthesis' in window) {
+          const utterance = new SpeechSynthesisUtterance(text);
+          window.speechSynthesis.speak(utterance);
+        }
+      };
+
+      // Convert run and gap times into total seconds
+      const totalRunSeconds = runHours * 3600 + runMinutes * 60 + parseInt(runSeconds);
+      const totalGapSeconds = gapHours * 3600 + gapMinutes * 60 + parseInt(gapSeconds);
+
+      // Format a time in seconds as HH:MM:SS
+      const formatTime = (sec) => {
+        const s = Math.max(0, Math.floor(sec));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const ss = s % 60;
+        return [h, m, ss].map(n => String(n).padStart(2, '0')).join(':');
+      };
+
+      // The main step function called via requestAnimationFrame
+      const step = (timestamp) => {
+        if (!running) return;
+        const dt = (timestamp - lastTimestampRef.current) / 1000;
+        lastTimestampRef.current = timestamp;
+
+        if (gapLeftRef.current > 0) {
+          // Currently waiting in a gap
+          gapLeftRef.current -= dt;
+          if (gapLeftRef.current <= 0) {
+            // Gap ended, start a new run
+            setCurrentTime(totalRunSeconds);
+            speak('start');
+          }
+        } else {
+          // Countdown the current run time
+          setCurrentTime((prev) => {
+            let newTime = prev - dt;
+            if (newTime <= 0) {
+              // Run completed
+              const newCompleted = completedRuns + 1;
+              setCompletedRuns(newCompleted);
+              speak('stop');
+              if (newCompleted < repetitions) {
+                // Start a gap before the next run
+                gapLeftRef.current = totalGapSeconds;
+                return 0;
+              } else {
+                // All runs completed
+                setRunning(false);
+                return 0;
+              }
+            }
+            return newTime;
+          });
+        }
+        // Continue the animation loop if still running
+        if (running) {
+          timerRef.current = requestAnimationFrame(step);
+        }
+      };
+
+      // Start the timer
+      const startTimer = () => {
+        if (totalRunSeconds <= 0 || repetitions <= 0) return;
+        setCompletedRuns(0);
+        setCurrentTime(totalRunSeconds);
+        gapLeftRef.current = 0;
+        setRunning(true);
+        setPaused(false);
+        lastTimestampRef.current = performance.now();
+        speak('start');
+        timerRef.current = requestAnimationFrame(step);
+      };
+
+      // Pause the timer
+      const pauseTimer = () => {
+        if (running) {
+          setPaused(true);
+          setRunning(false);
+          cancelAnimationFrame(timerRef.current);
+        }
+      };
+
+      // Resume a paused timer
+      const resumeTimer = () => {
+        if (paused) {
+          setPaused(false);
+          setRunning(true);
+          lastTimestampRef.current = performance.now();
+          timerRef.current = requestAnimationFrame(step);
+        }
+      };
+
+      // Stop the timer completely
+      const stopTimer = () => {
+        setRunning(false);
+        setPaused(false);
+        cancelAnimationFrame(timerRef.current);
+        setCurrentTime(0);
+        setCompletedRuns(0);
+      };
+
+      // Compute progress for the circular progress indicator
+      const progress = totalRunSeconds > 0 ? currentTime / totalRunSeconds : 0;
+      const circumference = 2 * Math.PI * 90; // radius 90 for the circle
+      const dashoffset = circumference * (1 - progress);
+
+      // Runs remaining calculation (avoids negative values)
+      const runsRemaining = Math.max(0,
+        repetitions - completedRuns - (running && currentTime > 0 && gapLeftRef.current === 0 ? 1 : 0)
+      );
+
+      return (
+        <div>
+          {/* Input grid for configuring the timer */}
+          <div className="input-grid">
+            <label>Run Hours:
+              <input type="number" min="0" value={runHours}
+                     onChange={e => setRunHours(parseInt(e.target.value) || 0)} />
+            </label>
+            <label>Run Minutes:
+              <input type="number" min="0" value={runMinutes}
+                     onChange={e => setRunMinutes(parseInt(e.target.value) || 0)} />
+            </label>
+            <label>Run Seconds:
+              <input type="number" min="0" value={runSeconds}
+                     onChange={e => setRunSeconds(parseInt(e.target.value) || 0)} />
+            </label>
+            <label>Repetitions:
+              <input type="number" min="1" value={repetitions}
+                     onChange={e => setRepetitions(parseInt(e.target.value) || 1)} />
+            </label>
+            <label>Gap Hours:
+              <input type="number" min="0" value={gapHours}
+                     onChange={e => setGapHours(parseInt(e.target.value) || 0)} />
+            </label>
+            <label>Gap Minutes:
+              <input type="number" min="0" value={gapMinutes}
+                     onChange={e => setGapMinutes(parseInt(e.target.value) || 0)} />
+            </label>
+            <label>Gap Seconds:
+              <input type="number" min="0" value={gapSeconds}
+                     onChange={e => setGapSeconds(parseInt(e.target.value) || 0)} />
+            </label>
+          </div>
+          {/* Control buttons */}
+          <div style={{ marginTop: '10px', textAlign: 'center' }}>
+            {!running && !paused && <button className="start" onClick={startTimer}>Start</button>}
+            {running && <button className="pause" onClick={pauseTimer}>Pause</button>}
+            {paused && <button className="resume" onClick={resumeTimer}>Resume</button>}
+            <button className="stop" onClick={stopTimer}>Stop</button>
+          </div>
+          {/* Circular timer display with progress */}
+          <div className="timer-display">
+            <svg viewBox="0 0 200 200">
+              {/* Outer static ring */}
+              <circle cx="100" cy="100" r="90" stroke="#1e3a8a" strokeWidth="4" fill="none" />
+              {/* Progress arc */}
+              <circle cx="100" cy="100" r="90" stroke="#3b82f6" strokeWidth="6" fill="none"
+                strokeDasharray={`${circumference}`}
+                strokeDashoffset={`${dashoffset}`}
+                transform="rotate(-90 100 100)"
+              />
+            </svg>
+            {/* Time text in the center */}
+            <div className="time">{formatTime(currentTime)}</div>
+          </div>
+          {/* Display run statistics */}
+          <div style={{ textAlign: 'center' }}>
+            <p>Completed Runs: {completedRuns}</p>
+            <p>Runs Remaining: {runsRemaining}</p>
+          </div>
+        </div>
+      );
+    }
+
+    // Render the App component into the #app div
+    ReactDOM.createRoot(document.getElementById('app')).render(<App />);
+  </script>
+</body>
+</html>
